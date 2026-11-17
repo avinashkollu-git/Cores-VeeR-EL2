@@ -211,9 +211,14 @@ module tb_top
     logic dmi_core_enable;
 
     logic [7:0] rst_l_cmd;
-    logic rst_l_combined;
+    logic       rst_l_combined;
+    // Initialize to '1 so porst_l_combined is never X in 4-state sims before
+    // rst_l falls at t=5 (porst_l falls earlier at t=1).
+    logic [7:0] porst_l_cmd = '1;
+    logic       porst_l_combined;
 
-    assign rst_l_combined = rst_l & (&rst_l_cmd);
+    assign rst_l_combined   = rst_l & (&rst_l_cmd);
+    assign porst_l_combined = porst_l & (&porst_l_cmd);
 
     always_comb dmi_core_enable = ~(o_cpu_halt_status);
 
@@ -972,6 +977,7 @@ module tb_top
             inject_lockstep_in_dist <= '0;
             clear_inject_in_dist <= '0;
             rst_l_cmd <= '1;
+            porst_l_cmd <= '1;
             at_newline <= 1'b1;
             inject_veer_in_dist_no <= '0;
             inject_lockstep_in_dist_no <= '0;
@@ -987,6 +993,7 @@ module tb_top
             clear_inject_in_dist <= '0;
             cycleCnt <= cycleCnt+1;
             rst_l_cmd <= {rst_l_cmd[6:0], rst_l_cmd[0]};
+            porst_l_cmd <= {porst_l_cmd[6:0], porst_l_cmd[0]};
             // timeout monitor
             if(cycleCnt == MAX_CYCLES) begin
                 $display ("Hit max cycle count (%0d) .. stopping", cycleCnt);
@@ -1095,6 +1102,11 @@ module tb_top
             if(mailbox_write && (mailbox_data[7:0] == 8'h96)) begin
                 $display("[%0t ns] Reset all",$time);
                 rst_l_cmd <= 8'b1;
+            end
+            if (mailbox_write && (mailbox_data[7:0] == 8'h97)) begin
+                $display("[%0t ns] Reset all (including debug module)", $time);
+                rst_l_cmd   <= 8'h01;
+                porst_l_cmd <= 8'h01;
             end
             // CPU debug enter/exit sequence
             if(mailbox_write && (mailbox_data[7:0] == 8'hA0)) begin
@@ -1317,6 +1329,60 @@ module tb_top
 
     assign shadow_ic_addr_error = (LockstepDelay == 0) ? next_ic_addr_error :
                                                          shadow_ic_addr_error_q[LockstepDelay - 1];
+
+`ifndef GATELEVEL_DUT
+`ifdef RV_ASSERT_OR_VERILATOR
+    // Verify that `rst_dbg_shadow` asserts immediately with `dbg_rst_l` (`porst_l_combined`),
+    // every bit of `delayed_input.rst_dbg_shadow_sr` clears and shifts monotonically,
+    // and `rst_dbg_shadow` deasserts synchronously after `LockstepDelay` rising clock edges.
+    if (LockstepDelay > 0) begin : gen_dcls_dbg_rst_delay_sva
+      int unsigned dcls_dbg_rst_hi_cnt;
+      logic [LockstepDelay-1:0] expected_dbg_rst_sr;
+
+      always_ff @(posedge core_clk or negedge porst_l_combined) begin
+        if (!porst_l_combined) begin
+          dcls_dbg_rst_hi_cnt <= 32'd0;
+        end else if (dcls_dbg_rst_hi_cnt < LockstepDelay) begin
+          dcls_dbg_rst_hi_cnt <= dcls_dbg_rst_hi_cnt + 32'd1;
+        end
+      end
+
+      always_comb begin
+        for (int unsigned b = 0; b < LockstepDelay; b++) begin
+          expected_dbg_rst_sr[b] = porst_l_combined && (b < dcls_dbg_rst_hi_cnt);
+        end
+      end
+
+      property p_dcls_dbg_rst_shadow_timing;
+        @(posedge core_clk)
+        !$isunknown(porst_l_combined) &&
+        (`LOCKSTEP.rst_dbg_shadow ===
+            (porst_l_combined && (dcls_dbg_rst_hi_cnt == LockstepDelay)));
+      endproperty
+      assert_dcls_dbg_rst_shadow_timing: assert property (p_dcls_dbg_rst_shadow_timing)
+        else $fatal(1, "[SVA] Shadow rst_dbg_shadow violated LockstepDelay timing");
+
+      // Check all shift-register bits directly: `&rst_dbg_shadow_sr` alone cannot
+      // distinguish `4'b0000` from `4'b1110` on `negedge dbg_rst_l` because shifting
+      // left discards upper bits before release.
+      property p_dcls_dbg_rst_shadow_sr;
+        @(posedge core_clk)
+        !$isunknown(porst_l_combined) &&
+        (`LOCKSTEP.delayed_input.rst_dbg_shadow_sr === expected_dbg_rst_sr);
+      endproperty
+      assert_dcls_dbg_rst_shadow_sr: assert property (p_dcls_dbg_rst_shadow_sr)
+        else $fatal(1, "[SVA] Shadow rst_dbg_shadow_sr violated reset/shift sequence");
+    end else begin : gen_dcls_dbg_rst_raw_sva
+      property p_dcls_dbg_rst_shadow_timing;
+        @(posedge core_clk)
+        !$isunknown(porst_l_combined) &&
+        (`LOCKSTEP.rst_dbg_shadow === porst_l_combined);
+      endproperty
+      assert_dcls_dbg_rst_shadow_timing: assert property (p_dcls_dbg_rst_shadow_timing)
+        else $fatal(1, "[SVA] Shadow rst_dbg_shadow violated 0-delay bypass timing");
+    end
+`endif
+`endif
 `endif
 
     // =========================================================================
@@ -3319,8 +3385,8 @@ module tb_top
    // RTL instance
    //=========================================================================-
 veer_wrapper rvtop_wrapper (
-    .rst_l                  ( rst_l_combined ),
-    .dbg_rst_l              ( porst_l       ),
+    .rst_l                  ( rst_l_combined   ),
+    .dbg_rst_l              ( porst_l_combined ),
     .clk                    ( core_clk      ),
     .rst_vec                ( reset_vector[31:1]),
     .nmi_int                ( nmi_int       ),

@@ -4,7 +4,7 @@ This directory contains testbench-level functional coverage interfaces and bindi
 
 ## Files
 
-- **`el2_veer_lockstep_delay_cov_if.sv`**: Dedicated SystemVerilog coverage interface encapsulating the `el2_veer_lockstep_delay_cov` IEEE 1800 covergroup along with fault trigger path classification logic.
+- **`el2_veer_lockstep_delay_cov_if.sv`**: Dedicated SystemVerilog coverage interface encapsulating the `el2_veer_lockstep_delay_cov` and `el2_veer_lockstep_dbg_rst_cov` IEEE 1800 covergroups for DCLS pipeline delay stages, fault trigger path classification, and shadow debug reset (`dbg_rst_l` / `rst_dbg_shadow`) immediate assertion and delayed release alignment (Issue #576 GAP-3).
 - **`el2_veer_lockstep_debug_mode_cov_if.sv`**: Dedicated SystemVerilog coverage interface encapsulating the `el2_veer_lockstep_debug_mode_cov` IEEE 1800 covergroup for core debug mode entry/exit transitions and DCLS corruption reporting suppression during debug mode.
 - **`el2_veer_lockstep_mubi_sweep_cov_if.sv`**: Dedicated SystemVerilog coverage interface encapsulating the `el2_veer_lockstep_mubi_sweep_cov` IEEE 1800 covergroup for MUBI width configurations, control signal encoding validation, and fail-secure tamper protection.
 - **`el2_veer_lockstep_address_xor_infection_cov_if.sv`**: Dedicated SystemVerilog coverage interface encapsulating the `el2_veer_lockstep_address_xor_infection_cov` IEEE 1800 covergroup for ICCM, DCCM, and ICache address-XOR infection, DCLS-domain `iccm_rd_data` divergence detection, ICCM DMA read word-enable masking (Issue #550), ICCM redundant row lane selection and CAM re-reads (Issue #562), and DCLS-internal ICache bank select and cacheline-wrap straddle check masking (Issue #569).
@@ -35,6 +35,12 @@ Classifies the active fault trigger path when `corruption_detected_o` asserts `E
 
 #### 3. Cross Coverage
 - `lockstep_delay_x_error_path`: Crosses `lockstep_delay_cp` with `error_path_cp` to verify that both control-port faults and core datapath/regfile divergences are detected across every supported pipeline delay stage (`0..4`).
+
+#### 4. Shadow Debug Reset Alignment Coverage (`el2_veer_lockstep_dbg_rst_cov`, Issue #576 GAP-3)
+Verifies shadow debug reset (`dbg_rst_l` -> `delayed_input.rst_dbg_shadow_sr` -> `rst_dbg_shadow`) timing across all supported `LOCKSTEP_DELAY` stages (`0..4`):
+- `lockstep_delay_cp`: Covers `delay_0` through `delay_4` (`pt.LOCKSTEP_DELAY == 0..4`).
+- `dbg_rst_shadow_transition_cp`: Covers `assert_immediate_1_to_0` (immediate asynchronous `1 -> 0` transition on the reduced `rst_dbg_shadow` signal, including sub-cycle pulses), `deassert_delayed_0_to_1` (`LockstepDelay`-cycle delayed synchronous `0 -> 1` release), and flags off-alignment releases via `illegal_bins misaligned_deassert` plus a non-SVA-gated `$fatal` guard; per-bit shift-register clearing (`rst_dbg_shadow_sr === '0`) and shift progression are verified by `assert_dcls_dbg_rst_shadow_sr` in `testbench/tb_top.sv` and toggle coverage on `delayed_input.rst_dbg_shadow_sr[3:0]`.
+- `lockstep_delay_x_dbg_rst_shadow`: Crosses `lockstep_delay_cp` with `dbg_rst_shadow_transition_cp` across all five delay configurations (`0..4`).
 
 ### Task 2: DCLS Core Debug Mode Suppression and Transition Coverage (`el2_veer_lockstep_debug_mode_cov`)
 
@@ -243,4 +249,4 @@ Tracks which architectural register differed on the active divergence cycle:
 ## Testbench & CI Integration
 
 The coverage files are compiled via `testbench/flist` and automatically instantiated when building with `+define+FCOV` via `testbench/veer_wrapper.sv` (`dcls_fcov`).
-The tests in `testbench/tests/` (e.g., `dcls`, `dcls_debug`, `dcls_error_ctrl`, `dcls_mubi_sweep`, `dcls_ecc_asymmetric`, `dcls_internal_state`, `dcls_regfile_read`, `ecc`, `iccm_addr_xor`, `dccm_addr_xor`, `icache_infection`) provide stimulus that exercises these coverpoints across delay configurations, debug mode transitions, MUBI widths, memory address-XOR infection modes, and register file read comparison modes.
+The tests in `testbench/tests/` (e.g., `dcls`, `dcls_debug`, `dcls_error_ctrl`, `dcls_io_sweep`, `dcls_mubi_sweep`, `dcls_ecc_asymmetric`, `dcls_internal_state`, `dcls_regfile_read`, `ecc`, `iccm_addr_xor`, `dccm_addr_xor`, `icache_infection`) provide stimulus that exercises these coverpoints across delay configurations, shadow debug reset transitions, debug mode transitions, MUBI widths, memory address-XOR infection modes, and register file read comparison modes.

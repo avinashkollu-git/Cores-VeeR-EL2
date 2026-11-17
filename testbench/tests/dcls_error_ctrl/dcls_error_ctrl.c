@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #define CMD_INJ_CTRL         0x94
 #define CMD_INJ_CLEAR        0x95
 #define CMD_RST              0x96
+#define CMD_DBG_RST          0x97
 
 volatile uint32_t test_count __attribute__((section(".dccm.persistent"))) = 0;
 volatile uint32_t trap_count __attribute__((section(".dccm.persistent"))) = 0;
@@ -106,9 +108,15 @@ int main () {
         if (trap_count > 0) {
             tohost = 1;
         } else {
-            // Reset cores to guarantee they are in sync
+            // Reset cores and debug module to guarantee they are in sync and
+            // verify delayed shadow debug reset release (`rst_dbg_shadow_sr`).
             tohost = CMD_INJ_CLEAR;
-            tohost = CMD_RST;
+            __asm__ volatile ("fence");
+            tohost = CMD_DBG_RST;
+            __asm__ volatile ("fence");
+            while (true) {
+                __asm__ volatile ("nop");
+            }
         }
     }
     tests_done += 1;
