@@ -362,6 +362,19 @@ module veer_wrapper
     output el2_mubi_pkg::el2_mubi_t corruption_detected_o,
 `endif
 
+`ifdef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
+    output el2_mubi_pkg::el2_mubi_t tmr_fatal,
+    output el2_mubi_pkg::el2_mubi_t tmr_recovery_pending,
+    output el2_mubi_pkg::el2_mubi_t tmr_recovery_fault,
+    output el2_mubi_pkg::el2_mubi_t tmr_core_fault_0,
+    output el2_mubi_pkg::el2_mubi_t tmr_core_fault_1,
+    output el2_mubi_pkg::el2_mubi_t tmr_core_fault_2,
+
+    input  el2_mubi_pkg::el2_mubi_t core_active_0,
+    input  el2_mubi_pkg::el2_mubi_t core_active_1,
+    input  el2_mubi_pkg::el2_mubi_t core_active_2,
+`endif
+
     // external MPC halt/run interface
     input  logic mpc_debug_halt_req,  // Async halt request
     input  logic mpc_debug_run_req,   // Async run request
@@ -427,12 +440,25 @@ module veer_wrapper
 
   // Functional coverage
 `ifdef FCOV
+`ifdef RV_LOCKSTEP_ENABLE
 `ifndef VERILATOR
-  el2_veer_lockstep_cov_bind dcls_coverage();
+  el2_veer_lockstep_cov_bind #(.pt(pt)) dcls_coverage();
 `endif
-  el2_veer_lockstep_fcov_bind dcls_delay_coverage();
+`endif
+  // Instantiated outside RV_LOCKSTEP_ENABLE because it also binds non-DCLS core RAS/ECC/readback
+  // coverage interfaces; DCLS-specific binds inside el2_veer_lockstep_fcov_bind are self-guarded.
+  el2_veer_lockstep_fcov_bind #(.pt(pt)) dcls_fcov();
 `endif
 
+`ifdef GATELEVEL_DUT
+  el2_veer_wrapper_gate_level rvtop_synth_wrapper(
+      .el2_mem_export(mem_export.veer_sram_src),
+      .el2_icache_export(mem_export.veer_icache_src),
+      .dmi_core_enable(dmi_core_enable),
+      .dmi_active(dmi_active),
+      .*
+  );
+`else
   el2_veer_wrapper rvtop (
       .el2_mem_export(mem_export.veer_sram_src),
       .el2_icache_export(mem_export.veer_icache_src),
@@ -441,4 +467,33 @@ module veer_wrapper
       .*
   );
 
+`ifdef RV_ASSERT_ON
+  `define TB_GPR_X0_ASSERT_ON
+`elsif VERILATOR
+  `define TB_GPR_X0_ASSERT_ON
+`endif
+`ifdef TB_GPR_X0_ASSERT_ON
+  assert_main_gpr_x0_rd0_zero: assert property (
+      @(posedge clk) disable iff (!rvtop.core_rst_l)
+      (rvtop.veer.dec.arf.raddr0 == 5'd0) |-> (rvtop.veer.dec.arf.rd0 == 32'h0))
+    else $fatal(1, "GPR x0 read port 0 returned non-zero in main core");
+  assert_main_gpr_x0_rd1_zero: assert property (
+      @(posedge clk) disable iff (!rvtop.core_rst_l)
+      (rvtop.veer.dec.arf.raddr1 == 5'd0) |-> (rvtop.veer.dec.arf.rd1 == 32'h0))
+    else $fatal(1, "GPR x0 read port 1 returned non-zero in main core");
+`ifdef RV_LOCKSTEP_ENABLE
+  assert_shadow_gpr_x0_rd0_zero: assert property (
+      @(posedge clk) disable iff (!rvtop.lockstep.rst_n)
+      (rvtop.lockstep.xshadow_core.dec.arf.raddr0 == 5'd0) |->
+      (rvtop.lockstep.xshadow_core.dec.arf.rd0 == 32'h0))
+    else $fatal(1, "GPR x0 read port 0 returned non-zero in shadow core");
+  assert_shadow_gpr_x0_rd1_zero: assert property (
+      @(posedge clk) disable iff (!rvtop.lockstep.rst_n)
+      (rvtop.lockstep.xshadow_core.dec.arf.raddr1 == 5'd0) |->
+      (rvtop.lockstep.xshadow_core.dec.arf.rd1 == 32'h0))
+    else $fatal(1, "GPR x0 read port 1 returned non-zero in shadow core");
+`endif
+  `undef TB_GPR_X0_ASSERT_ON
+`endif
+`endif
 endmodule

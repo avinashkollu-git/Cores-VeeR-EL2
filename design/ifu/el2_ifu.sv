@@ -30,6 +30,8 @@ import el2_pkg::*;
    input logic clk,                          // Clock only while core active.  Through one clock header.  For flops with    second clock header built in.  Connected to ACTIVE_L2CLK.
    input logic rst_l,                        // reset, active low
 
+   input logic reset_delayed,                // Reset detection
+
    input logic dec_i0_decode_d,              // Valid instruction at D and not blocked
 
    input logic exu_flush_final, // flush, includes upper and lower
@@ -123,9 +125,7 @@ import el2_pkg::*;
    output logic                      ic_rd_en,           // Icache read  enable.
 
    output logic [pt.ICACHE_BANKS_WAY-1:0][70:0]               ic_wr_data,         // Data to fill to the Icache. With ECC
-   input  logic [141:0]                   ic_rd_data ,         // Raw way-muxed 142-bit ECC-protected word pair. F2 stage.
-   input  logic [1:0]                     ic_rd_addr_lo,       // F2-aligned ic_rw_addr_ff[2:1] for core-side rotate
-   input  logic [pt.ICACHE_BANKS_WAY-1:0] ic_rd_bank_check_en, // Per-bank ECC check enable for core-side decode
+   input  logic [141:0]                   ic_rd_data ,         // Raw way-muxed 142-bit ECC-protected word pair, physical bank order {bank1, bank0}. F2 stage.
    input  logic [70:0]              ic_debug_rd_data ,        // Data read from Icache. 2x64bits + parity bits. F2 stage. With ECC
    input  logic [25:0]                     ictag_debug_rd_data,// Debug icache tag.
    output logic [70:0]               ic_debug_wr_data,   // Debug wr cache.
@@ -209,6 +209,9 @@ import el2_pkg::*;
    output logic                    ifu_ic_debug_rd_data_valid,
    output logic                                iccm_buf_correct_ecc,
    output logic                                iccm_correction_state,
+
+   input logic mpc_reset_run_req, // Run/halt after reset
+   input logic mpc_debug_run_ack, // Run ack
 
    // Excluding scan_mode from coverage as its usage is determined by the integrator of the VeeR core.
    /*pragma coverage off*/

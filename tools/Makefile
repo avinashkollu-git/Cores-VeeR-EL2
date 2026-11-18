@@ -29,6 +29,18 @@ LD_ABI = $(ABI) -march=rv32imac
 
 TB_EXTRA_ARGS ?= --test-halt
 
+# can be fst, vcd or saif
+TRACE_FORMAT ?= vcd
+ifeq ($(TRACE_FORMAT),vcd)
+	TRACE_FLAG = --trace
+else ifeq ($(TRACE_FORMAT),fst)
+	TRACE_FLAG = --trace-fst
+else ifeq ($(TRACE_FORMAT),saif)
+	TRACE_FLAG = --trace-saif
+else
+	TRACE_FLAG =
+endif
+
 # Check for RV_ROOT
 ifeq (,$(wildcard ${RV_ROOT}/configs/veer.config))
 $(error env var RV_ROOT does not point to a valid dir! Exiting!)
@@ -50,6 +62,9 @@ BUILD_DIR = snapshots/${snapshot}
 TBDIR = ${RV_ROOT}/testbench
 PICOLIBC_DIR = ${RV_ROOT}/third_party/picolibc/install
 
+GATELEVEL ?= 0
+TIMESCALE ?= 1ns/10ps
+
 # Override march depending on used GCC version
 ifneq ($(shell which $(GCC_PREFIX)-gcc 2> /dev/null),)
 	GCCVERSIONGT11 := $(shell expr `$(GCC_PREFIX)-gcc -dumpversion | cut -f1 -d.` \>= 11)
@@ -65,10 +80,15 @@ endif
 VERILATOR_NOIMPLICIT := -Wno-IMPLICITSTATIC
 VERILATOR_VERSION    := $(subst .,,$(word 2,$(shell $(VERILATOR) --version)))
 
-ifneq ($(TB_MAX_CYCLES),)
-	VERILATOR_EXTRA_ARGS := -GMAX_CYCLES=$(TB_MAX_CYCLES)
-	VCS_EXTRA_ARGS := -pvalue+tb_top.MAX_CYCLES=$(TB_MAX_CYCLES)
+ifeq ($(TB_MAX_CYCLES),)
+	TB_MAX_CYCLES := ${shell case "$(TEST)" in \
+		pmp|pmp_random|dcls_mubi_sweep|csr_access) echo 8000000;; \
+		*) echo 2000000;; \
+	esac}
 endif
+
+VERILATOR_EXTRA_ARGS := -GMAX_CYCLES=$(TB_MAX_CYCLES)
+VCS_EXTRA_ARGS := -pvalue+tb_top.MAX_CYCLES=$(TB_MAX_CYCLES)
 
 ifeq ("$(.SHELLSTATUS)", "0")
     $(shell test $(VERILATOR_VERSION) -lt 5006)
@@ -77,9 +97,33 @@ ifeq ("$(.SHELLSTATUS)", "0")
     endif
 endif
 
-VERILATOR_SKIP_WARNINGS = $(VERILATOR_NOIMPLICIT) -Wno-TIMESCALEMOD -Wno-ASCRANGE \
+VERILATOR_SKIP_WARNINGS = $(VERILATOR_NOIMPLICIT) -Wno-ASCRANGE \
 	-Wno-CASEINCOMPLETE -Wno-INITIALDLY -Wno-WIDTH -Wno-UNOPTFLAT -Wno-SIDEEFFECT \
 	-Wno-LATCH
+
+ifeq ($(GATELEVEL),1)
+	DUT_DEFINE				= +define+GATELEVEL_DUT
+	DUT_FILELIST  		= $(TBDIR)/flist_gate
+	DUT_NETLIST	 			?=
+	ASAP7_CELL_MODELS ?=
+	VERILATOR_DEBUG   = $(TRACE_FLAG) --trace-underscore --no-trace-params
+	VERILATOR_SKIP_WARNINGS += -Wno-SPECIFYIGN
+
+	TIME_UNIT_PS ?= 10
+	CLK_PERIOD_NS ?= 100
+	HALF_PERIOD = $(shell awk 'BEGIN { printf "%d", $(CLK_PERIOD_NS) * 1000 / 2 / $(TIME_UNIT_PS) }')
+	GATELEVEL_CFLAGS = -DHALF_PERIOD=$(HALF_PERIOD)
+
+	ifeq ($(strip $(DUT_NETLIST)),)
+    $(error Set DUT_NETLIST to the netlist output)
+  endif
+else
+	DUT_DEFINE 				=
+	DUT_FILELIST 			= $(TBDIR)/flist
+	DUT_NETLIST 			=
+	ASAP7_CELL_MODELS =
+	GATELEVEL_CFLAGS  =
+endif
 
 # Define test name
 TEST = hello_world
@@ -119,7 +163,7 @@ ifdef debug
  IRUN_DEBUG_RUN = -input ${RV_ROOT}/testbench/input.tcl
  VCS_DEBUG = -debug_access+r+w -debug_access+all +memcbk -kdb +define+VCS_DEBUG
  FSDB_DUMP = +fsdb+mda +fsdb+mda_depth=0 +fsdb+struct
- VERILATOR_DEBUG = --trace
+ VERILATOR_DEBUG = $(TRACE_FLAG)
  RIVIERA_DEBUG = +access +r
 endif
 
@@ -156,9 +200,11 @@ TB_DPI_SRCS := $(addprefix $(TBDIR)/,$(TB_DPI_SRCS))
 # Testbench sources
 TB_VERILATOR_SRCS = $(TBDIR)/test_tb_top.cpp $(TB_DPI_SRCS)
 
-TBFILES = $(TBDIR)/tb_top_pkg.sv \
+TBFILES = $(TBDIR)/tb_top_if.sv \
+          $(TBDIR)/tb_top_pkg.sv \
           $(TBDIR)/tb_top.sv \
           $(TBDIR)/ahb_sif.sv \
+          $(TBDIR)/axi_sif.sv \
           $(TBDIR)/jtagdpi/jtagdpi.sv \
           $(TBDIR)/ahb_lite_2to1_mux.sv \
           $(TBDIR)/ahb_lsu_dma_bridge.sv \
@@ -204,12 +250,12 @@ ${BUILD_DIR}/defines.h:
 	BUILD_PATH=${BUILD_DIR} ${RV_ROOT}/configs/veer.config -target=$(target) $(CONF_PARAMS)
 
 verilator-build: ${TBFILES} ${BUILD_DIR}/defines.h $(TB_VERILATOR_SRCS)
-	$(VERILATOR) --cc -CFLAGS "${CFLAGS}" --coverage-max-width 20000 $(defines) $(FCOV_DEFINES) \
-	  $(includes) -I${RV_ROOT}/testbench -f ${RV_ROOT}/testbench/flist \
+	$(VERILATOR) --cc -CFLAGS "${CFLAGS} ${GATELEVEL_CFLAGS}" --coverage-max-width 20000 $(defines) $(FCOV_DEFINES) \
+	  $(includes) -I${RV_ROOT}/testbench -f $(DUT_FILELIST) $(DUT_DEFINE) $(DUT_NETLIST) $(ASAP7_CELL_MODELS) --timescale $(TIMESCALE) \
 	  $(VERILATOR_SKIP_WARNINGS) $(VERILATOR_EXTRA_ARGS) ${TB_SILENT_FAIL} ${TBFILES} --top-module tb_top \
 	  -exe $(TB_VERILATOR_SRCS) --autoflush --timing --assert $(VERILATOR_DEBUG) $(VERILATOR_COVERAGE) -fno-table
 	cp ${RV_ROOT}/testbench/test_tb_top.cpp obj_dir/
-	$(MAKE) -e -C obj_dir/ -f Vtb_top.mk $(VERILATOR_MAKE_FLAGS)
+	$(MAKE) -e -C obj_dir/ -f Vtb_top.mk $(VERILATOR_MAKE_FLAGS) -j$(shell nproc)
 	touch verilator-build
 
 vcs-build: ${TBFILES} ${BUILD_DIR}/defines.h
@@ -217,7 +263,7 @@ vcs-build: ${TBFILES} ${BUILD_DIR}/defines.h
 	  +error+500 +incdir+${RV_ROOT}/design/lib \
 	  +incdir+${RV_ROOT}/design/include ${BUILD_DIR}/common_defines.vh \
 	  +incdir+$(BUILD_DIR)  +libext+.v $(defines) -CFLAGS "${CFLAGS}" \
-	  -cm_hier $(CM_HIER_FILE) $(VCS_COVERAGE) -timescale=1ns/10ps \
+	  -cm_hier $(CM_HIER_FILE) $(VCS_COVERAGE) -timescale=$(TIMESCALE) \
 	  -f ${RV_ROOT}/testbench/flist ${TBFILES} ${TB_DPI_SRCS} -l vcs.log
 	touch vcs-build
 

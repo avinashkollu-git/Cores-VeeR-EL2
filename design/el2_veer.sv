@@ -42,6 +42,9 @@ import el2_pkg::*;
 
    output logic                 active_l2clk,
    output logic                 free_l2clk,
+`ifdef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
+   output logic                 active_state,
+`endif
 
    output logic [31:0] trace_rv_i_insn_ip,
    output logic [31:0] trace_rv_i_address_ip,
@@ -51,7 +54,9 @@ import el2_pkg::*;
    output logic   trace_rv_i_interrupt_ip,
    output logic [31:0] trace_rv_i_tval_ip,
 
-
+`ifdef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
+   output logic dec_tlu_dec_clk_override,  // to and from dec blocks
+`endif
    output logic                 dccm_clk_override,
    output logic                 icm_clk_override,
    output logic                 dec_tlu_core_ecc_disable,
@@ -113,9 +118,7 @@ import el2_pkg::*;
    output logic                  ic_rd_en,
 
    output logic [pt.ICACHE_BANKS_WAY-1:0][70:0]               ic_wr_data,         // Data to fill to the Icache. With ECC
-   input  logic [141:0]              ic_rd_data ,              // Raw way-muxed 142-bit ECC-protected word pair. F2 stage.
-   input  logic [1:0]                ic_rd_addr_lo,            // F2-aligned ic_rw_addr_ff[2:1] for core-side rotate
-   input  logic [pt.ICACHE_BANKS_WAY-1:0] ic_rd_bank_check_en, // Per-bank ECC check enable for core-side decode
+   input  logic [141:0]              ic_rd_data ,              // Raw way-muxed 142-bit ECC-protected word pair, physical bank order {bank1, bank0}. F2 stage.
    input  logic [70:0]               ic_debug_rd_data ,        // Data read from Icache. 2x64bits + parity bits. F2 stage. With ECC
    input  logic [25:0]               ictag_debug_rd_data,// Debug icache tag.
    output logic [70:0]               ic_debug_wr_data,   // Debug wr cache.
@@ -369,6 +372,7 @@ import el2_pkg::*;
    output logic                         dma_axi_rlast,
 
 
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
  //// AHB LITE BUS
    output logic [31:0]           haddr,
    /* exclude signals that are tied to constant value in axi4_to_ahb.sv */
@@ -434,6 +438,7 @@ import el2_pkg::*;
    output  logic [63:0]          dma_hrdata,
    output  logic                 dma_hreadyout,
    output  logic                 dma_hresp,
+`endif
 
    input   logic                 lsu_bus_clk_en,
    input   logic                 ifu_bus_clk_en,
@@ -457,8 +462,66 @@ import el2_pkg::*;
    // Register file
    el2_regfile_if.veer_rf_src regfile,
 `endif
+`ifdef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
+   input  el2_mubi_pkg::el2_mubi_t recovery_gpr_en,     // Enable the GPR state recovery
+   input  logic                    recovery_gpr_wen,    // GPR recovery backdoor write enable
+   input  logic [ 4:0]             recovery_gpr_wraddr, // GPR recovery backdoor write address
+   input  logic [31:0]             recovery_gpr_wrdata, // GPR recovery backdoor write data
+   input  logic [ 4:0]             recovery_gpr_rdaddr, // GPR recovery backdoor read address
+   output logic [31:0]             recovery_gpr_rddata, // GPR recovery backdoor read data
 
+   input  el2_mubi_pkg::el2_mubi_t recovery_csr_en,     // Enable the CSR state recovery backdoor
+   input  logic                    recovery_csr_wen,    // CSR recovery backdoor write enable
+   input  logic [11:0]             recovery_csr_wraddr, // CSR recovery backdoor write address
+   input  logic [31:0]             recovery_csr_wrdata, // CSR recovery backdoor write data
+   input  logic [11:0]             recovery_csr_rdaddr, // CSR recovery backdoor read address
+   output logic [31:0]             recovery_csr_rddata, // CSR recovery backdoor read data
+
+   output logic [31:1]             dec_tlu_npc,         // Next state of the PC register
+   output logic        dec_tlu_force_halt,
+   output logic        dec_tlu_bus_clk_override,
+
+   output logic        dec_csr_wen_r_mod_tmr,  // csr write enable at wb
+   output logic [11:0] dec_csr_wraddr_r_tmr,   // write address for csr
+   output logic [31:0] dec_csr_wrdata_r_tmr,   // csr write data at wb
+
+   output logic csr_mitctl0_tmr,
+   output logic csr_mitctl1_tmr,
+   output logic csr_mitb0_tmr,
+   output logic csr_mitb1_tmr,
+   output logic csr_mitcnt0_tmr,
+   output logic csr_mitcnt1_tmr,
+
+   output logic dec_pause_state_tmr,          // Paused
+   output logic dec_tlu_pmu_fw_halted_tmr,    // pmu/fw halted
+   output logic internal_dbg_halt_timers_tmr, // debug halted
+
+   input  logic [31:0] dec_timer_rddata_d_tmr, // timer CSR read data
+   input  logic        dec_timer_read_d_tmr,   // timer CSR address match
+   input  logic        dec_timer_t0_pulse_tmr, // timer0 int
+   input  logic        dec_timer_t1_pulse_tmr, // timer1 int
+
+   output logic        pic_clk_override,
+   output logic        pic_io_clk_override,
+   output logic [31:0] picm_rdaddr,
+   output logic [31:0] picm_wraddr,
+   output logic [31:0] picm_wr_data,
+   output logic        picm_wren,
+   output logic        picm_rden,
+   output logic        picm_mken,
+   output logic [3:0]  dec_tlu_meicurpl,
+   output logic [3:0]  dec_tlu_meipt,
+
+   input  logic        mexintpend,
+   input  logic [3:0]  pic_pl,
+   input  logic [7:0]  pic_claimid,
+   input  logic [31:0] picm_rd_data,
+   input  logic        mhwakeup,
+
+`else
    input logic [pt.PIC_TOTAL_INT:1]           extintsrc_req,
+`endif
+
    input logic                   timer_int,
    input logic                   soft_int,
    // Excluding scan_mode from coverage as its usage is determined by the integrator of the VeeR core.
@@ -467,8 +530,7 @@ import el2_pkg::*;
    /*pragma coverage on*/
 );
 
-
-
+   logic reset_delayed;
 
    logic [63:0]                  hwdata_nc;
    //----------------------------------------------------------------------
@@ -801,6 +863,7 @@ import el2_pkg::*;
    logic [pt.BTB_ADDR_HI:pt.BTB_ADDR_LO] i0_predict_index_d;     // DEC predict index
    logic [pt.BTB_BTAG_SIZE-1:0] i0_predict_btag_d;               // DEC predict branch tag
 
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    // PIC ports
    logic                  picm_wren;
    logic                  picm_rden;
@@ -809,6 +872,7 @@ import el2_pkg::*;
    logic [31:0]           picm_wraddr;
    logic [31:0]           picm_wr_data;
    logic [31:0]           picm_rd_data;
+`endif
 
    // feature disable from mfdc
    logic  dec_tlu_external_ldfwd_disable; // disable external load forwarding
@@ -821,7 +885,9 @@ import el2_pkg::*;
    logic  dec_tlu_misc_clk_override;
    logic  dec_tlu_ifu_clk_override;
    logic  dec_tlu_lsu_clk_override;
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    logic  dec_tlu_bus_clk_override;
+`endif
    logic  dec_tlu_pic_clk_override;
    logic  dec_tlu_dccm_clk_override;
    logic  dec_tlu_icm_clk_override;
@@ -878,7 +944,9 @@ import el2_pkg::*;
    logic                   dec_tlu_resume_ack;
    logic                   dec_tlu_debug_mode;        // Core is in debug mode
    logic                   dec_debug_wdata_rs1_d;
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    logic                   dec_tlu_force_halt;        // halt has been forced
+`endif
 
    logic [1:0]             dec_data_en;
    logic [1:0]             dec_ctl_en;
@@ -903,7 +971,9 @@ import el2_pkg::*;
    logic                   ifu_pmu_bus_busy;
    logic                   ifu_pmu_bus_trxn;
 
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    logic                   active_state;
+`endif
    logic                   free_clk;
    logic                   active_clk;
    logic                   dec_pause_state_cg;
@@ -921,10 +991,12 @@ import el2_pkg::*;
 
    logic                   lsu_fastint_stall_any;
 
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    logic [7:0]  pic_claimid;
    logic [3:0]  pic_pl, dec_tlu_meicurpl, dec_tlu_meipt;
    logic        mexintpend;
    logic        mhwakeup;
+`endif
 
    logic        dma_active;
 
@@ -1057,6 +1129,7 @@ import el2_pkg::*;
    assign dccm_ecc_double_error = lsu_dccm_rd_ecc_double_err;
    assign dccm_write_readback_error = dccm_wr_readback_error;
 
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    el2_pic_ctrl  #(.pt(pt)) pic_ctrl_inst (
                                             .clk(free_l2clk),
                                             .clk_override(dec_tlu_pic_clk_override),
@@ -1069,6 +1142,10 @@ import el2_pkg::*;
                                             .meipt(dec_tlu_meipt[3:0]),
                                             .rst_l(core_rst_l),
                                             .*);
+`else
+  assign pic_clk_override = dec_tlu_pic_clk_override;
+  assign pic_io_clk_override = dec_tlu_picio_clk_override;
+`endif
 
    el2_dma_ctrl #(.pt(pt)) dma_ctrl (
                                       .clk(free_l2clk),
@@ -1113,6 +1190,7 @@ import el2_pkg::*;
       .*
   );
 
+`ifndef RV_TRIPLE_MODULAR_REDUNDANCY_ENABLE
    if (pt.BUILD_AHB_LITE == 1) begin: Gen_AXI_To_AHB
 
       // AXI4 -> AHB Gasket for LSU
@@ -1473,7 +1551,66 @@ if  (pt.BUILD_AHB_LITE == 1) begin
 
 `endif
    end // if (pt.BUILD_AHB_LITE == 1)
+`else
 
+   // Drive the final AXI inputs
+   assign lsu_axi_awready_int                 = lsu_axi_awready;
+   assign lsu_axi_wready_int                  = lsu_axi_wready;
+   assign lsu_axi_bvalid_int                  = lsu_axi_bvalid;
+   assign lsu_axi_bresp_int[1:0]              = lsu_axi_bresp[1:0];
+   assign lsu_axi_bid_int[pt.LSU_BUS_TAG-1:0] = lsu_axi_bid[pt.LSU_BUS_TAG-1:0];
+   assign lsu_axi_arready_int                 = lsu_axi_arready;
+   assign lsu_axi_rvalid_int                  = lsu_axi_rvalid;
+   assign lsu_axi_rid_int[pt.LSU_BUS_TAG-1:0] = lsu_axi_rid[pt.LSU_BUS_TAG-1:0];
+   assign lsu_axi_rdata_int[63:0]             = lsu_axi_rdata[63:0];
+   assign lsu_axi_rresp_int[1:0]              = lsu_axi_rresp[1:0];
+   assign lsu_axi_rlast_int                   = lsu_axi_rlast;
+
+   assign ifu_axi_awready_int                 = ifu_axi_awready;
+   assign ifu_axi_wready_int                  = ifu_axi_wready;
+   assign ifu_axi_bvalid_int                  = ifu_axi_bvalid;
+   assign ifu_axi_bresp_int[1:0]              = ifu_axi_bresp[1:0];
+   assign ifu_axi_bid_int[pt.IFU_BUS_TAG-1:0] = ifu_axi_bid[pt.IFU_BUS_TAG-1:0];
+   assign ifu_axi_arready_int                 = ifu_axi_arready;
+   assign ifu_axi_rvalid_int                  = ifu_axi_rvalid;
+   assign ifu_axi_rid_int[pt.IFU_BUS_TAG-1:0] = ifu_axi_rid[pt.IFU_BUS_TAG-1:0];
+   assign ifu_axi_rdata_int[63:0]             = ifu_axi_rdata[63:0];
+   assign ifu_axi_rresp_int[1:0]              = ifu_axi_rresp[1:0];
+   assign ifu_axi_rlast_int                   = ifu_axi_rlast;
+
+   assign sb_axi_awready_int                  = sb_axi_awready;
+   assign sb_axi_wready_int                   = sb_axi_wready;
+   assign sb_axi_bvalid_int                   = sb_axi_bvalid;
+   assign sb_axi_bresp_int[1:0]               = sb_axi_bresp[1:0];
+   assign sb_axi_bid_int[pt.SB_BUS_TAG-1:0]   = sb_axi_bid[pt.SB_BUS_TAG-1:0];
+   assign sb_axi_arready_int                  = sb_axi_arready;
+   assign sb_axi_rvalid_int                   = sb_axi_rvalid;
+   assign sb_axi_rid_int[pt.SB_BUS_TAG-1:0]   = sb_axi_rid[pt.SB_BUS_TAG-1:0];
+   assign sb_axi_rdata_int[63:0]              = sb_axi_rdata[63:0];
+   assign sb_axi_rresp_int[1:0]               = sb_axi_rresp[1:0];
+   assign sb_axi_rlast_int                    = sb_axi_rlast;
+
+   assign dma_axi_awvalid_int                  = dma_axi_awvalid;
+   assign dma_axi_awid_int[pt.DMA_BUS_TAG-1:0] = dma_axi_awid[pt.DMA_BUS_TAG-1:0];
+   assign dma_axi_awaddr_int[31:0]             = dma_axi_awaddr[31:0];
+   assign dma_axi_awsize_int[2:0]              = dma_axi_awsize[2:0];
+   assign dma_axi_awprot_int[2:0]              = dma_axi_awprot[2:0];
+   assign dma_axi_awlen_int[7:0]               = dma_axi_awlen[7:0];
+   assign dma_axi_awburst_int[1:0]             = dma_axi_awburst[1:0];
+   assign dma_axi_wvalid_int                   = dma_axi_wvalid;
+   assign dma_axi_wdata_int[63:0]              = dma_axi_wdata;
+   assign dma_axi_wstrb_int[7:0]               = dma_axi_wstrb[7:0];
+   assign dma_axi_wlast_int                    = dma_axi_wlast;
+   assign dma_axi_bready_int                   = dma_axi_bready;
+   assign dma_axi_arvalid_int                  = dma_axi_arvalid;
+   assign dma_axi_arid_int[pt.DMA_BUS_TAG-1:0] = dma_axi_arid[pt.DMA_BUS_TAG-1:0];
+   assign dma_axi_araddr_int[31:0]             = dma_axi_araddr[31:0];
+   assign dma_axi_arsize_int[2:0]              = dma_axi_arsize[2:0];
+   assign dma_axi_arprot_int[2:0]              = dma_axi_arprot[2:0];
+   assign dma_axi_arlen_int[7:0]               = dma_axi_arlen[7:0];
+   assign dma_axi_arburst_int[1:0]             = dma_axi_arburst[1:0];
+   assign dma_axi_rready_int                   = dma_axi_rready;
+`endif
 
       // unpack packet
       // also need retires_p==3
